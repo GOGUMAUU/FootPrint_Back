@@ -22,6 +22,14 @@ import java.util.Set;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.List;
+import com.example.footprint.dto.CreateChallengeRequest;
+import com.example.footprint.entity.QuestStep;
+import com.example.footprint.repository.QuestStepRepository;
+import com.example.footprint.repository.UserRepository;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
 
 @Service
 public class ChallengeService {
@@ -32,20 +40,242 @@ public class ChallengeService {
     private final CurrentUserProvider currentUserProvider;
     private final FollowRepository followRepository;
     private final BlockRepository blockRepository;
+    private final QuestStepRepository questStepRepository;
+    private final UserRepository userRepository;
+
+    private static final int CHALLENGE_RADIUS = 200;
+
+    private static final Set<String> VALID_BADGE_IDS = Set.of(
+            "mountain", "ocean", "forest", "flower",
+            "sunset", "camping", "camera", "aquarium",
+            "animal", "walking", "heritage", "amusement",
+            "library", "performance", "museum", "night",
+            "snow", "fitness", "cafe", "dessert",
+            "food", "shopping", "gift", "trophy"
+    );
+
+    private static final Set<String> VALID_REGIONS = Set.of(
+            "서울", "경기", "인천", "강원",
+            "충북", "충남", "대전", "세종",
+            "전북", "전남", "광주", "경북",
+            "경남", "대구", "울산", "부산", "제주"
+    );
     public ChallengeService(
             QuestRepository questRepository,
             UserQuestRepository userQuestRepository,
             CurrentUserProvider currentUserProvider,
             FollowRepository followRepository,
-            BlockRepository blockRepository
+            BlockRepository blockRepository,
+            QuestStepRepository questStepRepository,
+            UserRepository userRepository
     ) {
         this.questRepository = questRepository;
         this.userQuestRepository = userQuestRepository;
         this.currentUserProvider = currentUserProvider;
         this.followRepository = followRepository;
         this.blockRepository = blockRepository;
+        this.questStepRepository = questStepRepository;
+        this.userRepository = userRepository;
     }
 
+    @Transactional
+    public Long createChallenge(CreateChallengeRequest request) {
+
+        Long userId = currentUserProvider.id();
+
+        User creator = userRepository
+                .findByUserIdAndDeletedAtIsNull(userId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "사용자를 찾을 수 없습니다."
+                ));
+
+        // 입력값 검증
+        validateCreateChallengeRequest(request);
+
+        List<CreateChallengeRequest.ChallengeStepRequest> steps =
+                request.steps();
+
+        // 차수 개수에 따라 챌린지 유형 결정
+        QuestType questType = steps.size() == 1
+                ? QuestType.SINGLE
+                : QuestType.MULTI;
+
+        // 첫 번째 인증 장소를 대표 위치로 사용
+        CreateChallengeRequest.ChallengeStepRequest firstStep =
+                steps.get(0);
+
+        // 챌린지 전체 정보 저장
+        Quest quest = Quest.builder()
+                .title(request.title().trim())
+                .description(request.description() == null
+                        ? null
+                        : request.description().trim())
+                .regionName(request.region())
+                .targetLatitude(normalizeCoordinate(firstStep.latitude()))
+                .targetLongitude(normalizeCoordinate(firstStep.longitude()))
+                .targetRadius(CHALLENGE_RADIUS)
+                .badgeImageUrl("badge:" + request.badgeId())
+                .creator(creator)
+                .questType(questType)
+                .build();
+
+        Quest savedQuest = questRepository.save(quest);
+
+        // 차수별 정보 생성
+        List<QuestStep> questSteps = new ArrayList<>();
+
+        for (int i = 0; i < steps.size(); i++) {
+
+            CreateChallengeRequest.ChallengeStepRequest step =
+                    steps.get(i);
+
+            String stepTitle = questType == QuestType.SINGLE
+                    ? request.title().trim()
+                    : step.title().trim();
+
+            QuestStep questStep = QuestStep.builder()
+                    .quest(savedQuest)
+                    .stepOrder(i + 1)
+                    .title(stepTitle)
+                    .placeName(step.placeName().trim())
+                    .address(step.address().trim())
+                    .targetLatitude(normalizeCoordinate(step.latitude()))
+                    .targetLongitude(normalizeCoordinate(step.longitude()))
+                    .targetRadius(CHALLENGE_RADIUS)
+                    .build();
+
+            questSteps.add(questStep);
+        }
+
+        // 전체 차수 저장
+        questStepRepository.saveAll(questSteps);
+
+        return savedQuest.getQuestId();
+    }
+
+    private void validateCreateChallengeRequest(
+            CreateChallengeRequest request
+    ) {
+        if (request == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "챌린지 정보가 필요합니다."
+            );
+        }
+
+        // 배지 검증
+        if (request.badgeId() == null
+                || !VALID_BADGE_IDS.contains(request.badgeId())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "올바른 배지를 선택해 주세요."
+            );
+        }
+
+        // 지역 검증
+        if (request.region() == null
+                || !VALID_REGIONS.contains(request.region())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "올바른 지역을 선택해 주세요."
+            );
+        }
+
+        // 전체 제목 검증
+        validateRequiredText(
+                request.title(), 100, "챌린지 제목"
+        );
+
+        // 설명 검증
+        if (request.description() != null
+                && request.description().length() > 65535) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "챌린지 설명이 너무 깁니다."
+            );
+        }
+
+        // 차수 개수 검증
+        if (request.steps() == null
+                || request.steps().isEmpty()
+                || request.steps().size() > 5) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "챌린지는 1차부터 최대 5차까지 생성할 수 있습니다."
+            );
+        }
+
+        boolean isMulti = request.steps().size() > 1;
+
+        // 차수별 정보 검증
+        for (int i = 0; i < request.steps().size(); i++) {
+
+            CreateChallengeRequest.ChallengeStepRequest step =
+                    request.steps().get(i);
+
+            String prefix = (i + 1) + "차 ";
+
+            if (step == null) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        prefix + "챌린지 정보가 필요합니다."
+                );
+            }
+
+            if (isMulti) {
+                validateRequiredText(
+                        step.title(), 100, prefix + "챌린지 제목"
+                );
+            }
+
+            validateRequiredText(
+                    step.placeName(), 255, prefix + "인증 장소 이름"
+            );
+
+            validateRequiredText(
+                    step.address(), 255, prefix + "인증 장소 주소"
+            );
+
+            if (step.latitude() == null
+                    || step.latitude().compareTo(BigDecimal.valueOf(-90)) < 0
+                    || step.latitude().compareTo(BigDecimal.valueOf(90)) > 0
+                    || step.longitude() == null
+                    || step.longitude().compareTo(BigDecimal.valueOf(-180)) < 0
+                    || step.longitude().compareTo(BigDecimal.valueOf(180)) > 0) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        prefix + "인증 장소 좌표가 올바르지 않습니다."
+                );
+            }
+        }
+    }
+
+    private void validateRequiredText(
+            String value,
+            int maxLength,
+            String fieldName
+    ) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    fieldName + "을(를) 입력해 주세요."
+            );
+        }
+
+        if (value.trim().length() > maxLength) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    fieldName + "은(는) "
+                            + maxLength + "자 이하로 입력해 주세요."
+            );
+        }
+    }
+
+    private BigDecimal normalizeCoordinate(BigDecimal coordinate) {
+        return coordinate.setScale(8, RoundingMode.HALF_UP);
+    }
     @Transactional(readOnly = true)
     public ChallengeListResponse getAllChallenges() {
         return getAllChallenges(null, null, null, null, null);
@@ -78,7 +308,7 @@ public class ChallengeService {
                                         || region.equals(quest.getRegionName())
                         )
 
-                        // 도전과제 유형 필터
+                        // 챌린지 유형 필터
                         .filter(quest ->
                                 questType == null
                                         || questType == quest.getQuestType()
@@ -94,23 +324,23 @@ public class ChallengeService {
                                                 .toLowerCase(Locale.ROOT))
                         )
 
-                        // 도전과제 조회 권한 확인
+                        // 챌린지 조회 권한 확인
                         .filter(quest -> {
                             User creator = quest.getCreator();
 
-                            // 기본 도전과제
+                            // 기본 챌린지
                             if (creator == null) {
                                 return true;
                             }
 
                             Long creatorId = creator.getUserId();
 
-                            // 탈퇴한 사용자의 도전과제 제외
+                            // 탈퇴한 사용자의 챌린지 제외
                             if (creator.getDeletedAt() != null) {
                                 return false;
                             }
 
-                            // 내가 만든 도전과제
+                            // 내가 만든 챌린지
                             if (userId.equals(creatorId)) {
                                 return true;
                             }
@@ -136,7 +366,7 @@ public class ChallengeService {
                                             ? null
                                             : quest.getCreator().getUserId();
 
-                            // 도전과제 카테고리 구분
+                            // 챌린지 카테고리 구분
                             String questCategory;
 
                             if (creatorId == null) {
@@ -210,7 +440,7 @@ public class ChallengeService {
         Quest quest = questRepository.findById(challengeId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
-                        "도전과제를 찾을 수 없습니다."
+                        "챌린지를 찾을 수 없습니다."
                 ));
 
         return new ChallengeDetailResponse(
@@ -239,7 +469,7 @@ public class ChallengeService {
         Quest quest = questRepository.findById(challengeId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
-                        "도전과제를 찾을 수 없습니다."
+                        "챌린지를 찾을 수 없습니다."
                 ));
 
         double distance = GeoUtils.distanceMeters(

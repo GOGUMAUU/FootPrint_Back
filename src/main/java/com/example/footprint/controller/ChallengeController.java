@@ -17,6 +17,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import com.example.footprint.dto.CreateChallengeRequest;
+import com.example.footprint.dto.CreateChallengeResponse;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ResponseStatus;
 
 @RestController
 @RequestMapping("/api/challenges")
@@ -66,5 +70,15 @@ public class ChallengeController {
             @RequestBody ChallengeSubmissionRequest request
     ) {
         return submissionService.submit(challengeId, request);
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public CreateChallengeResponse createChallenge(
+            @RequestBody CreateChallengeRequest request
+    ) {
+        Long challengeId = challengeService.createChallenge(request);
+
+        return new CreateChallengeResponse(challengeId);
     }
 }
