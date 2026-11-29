@@ -18,6 +18,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.example.footprint.entity.QuestType;
 
 import java.time.LocalDateTime;
 
@@ -46,14 +47,24 @@ public class ChallengeSubmissionService {
         if (existing != null && Boolean.TRUE.equals(existing.getIsCompleted())) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "이미 완료한 도전과제입니다."
+                    "이미 완료한 챌린지입니다."
             );
         }
 
         Quest quest = questRepository.findById(challengeId)
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "도전과제를 찾을 수 없습니다."
+                        HttpStatus.NOT_FOUND, "챌린지를 찾을 수 없습니다."
                 ));
+
+        // 새로운 방명록 인증 기능 구현 전까지
+        // 다차수 및 사용자 생성 챌린지의 기존 인증 방식 차단
+        if (quest.getQuestType() == QuestType.MULTI
+                || quest.getCreator() != null) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "해당 챌린지는 방명록 인증 방식만 지원합니다."
+            );
+        }
 
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(
@@ -89,7 +100,7 @@ public class ChallengeSubmissionService {
 
         if (distance > quest.getTargetRadius()) {
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "도전과제 인증 가능 범위를 벗어났습니다."
+                    HttpStatus.BAD_REQUEST, "챌린지 인증 가능 범위를 벗어났습니다."
             );
         }
 
