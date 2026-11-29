@@ -26,6 +26,7 @@ import com.example.footprint.dto.CreateChallengeRequest;
 import com.example.footprint.entity.QuestStep;
 import com.example.footprint.repository.QuestStepRepository;
 import com.example.footprint.repository.UserRepository;
+import com.example.footprint.repository.UserQuestStepRepository;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -42,6 +43,7 @@ public class ChallengeService {
     private final BlockRepository blockRepository;
     private final QuestStepRepository questStepRepository;
     private final UserRepository userRepository;
+    private final UserQuestStepRepository userQuestStepRepository;
 
     private static final int CHALLENGE_RADIUS = 200;
 
@@ -67,8 +69,10 @@ public class ChallengeService {
             FollowRepository followRepository,
             BlockRepository blockRepository,
             QuestStepRepository questStepRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            UserQuestStepRepository userQuestStepRepository
     ) {
+        this.userQuestStepRepository = userQuestStepRepository;
         this.questRepository = questRepository;
         this.userQuestRepository = userQuestRepository;
         this.currentUserProvider = currentUserProvider;
@@ -301,6 +305,9 @@ public class ChallengeService {
         List<ChallengeListResponse.ChallengeItem> items =
                 quests.stream()
 
+                        // 삭제된 챌린지 제외
+                        .filter(quest -> quest.getDeletedAt() == null)
+
                         // 지역 필터
                         .filter(quest ->
                                 region == null
@@ -400,6 +407,21 @@ public class ChallengeService {
                                                     quest.getQuestId()
                                             );
 
+                            // 차수 진행 현황
+                            int totalSteps = (int) Math.max(1,
+                                    questStepRepository.countByQuest_QuestId(
+                                            quest.getQuestId()
+                                    ));
+
+                            int completedSteps = completed
+                                    ? totalSteps
+                                    : (int) Math.min(totalSteps,
+                                            userQuestStepRepository
+                                                    .countByUserIdAndQuestId(
+                                                            userId,
+                                                            quest.getQuestId()
+                                                    ));
+
                             return new ChallengeListResponse.ChallengeItem(
                                     quest.getQuestId(),
                                     quest.getTitle(),
@@ -411,7 +433,9 @@ public class ChallengeService {
                                     quest.getTargetLongitude(),
                                     completedCount,
                                     creatorId,
-                                    quest.getQuestType()
+                                    quest.getQuestType(),
+                                    totalSteps,
+                                    completedSteps
                             );
                         })
 
@@ -438,6 +462,7 @@ public class ChallengeService {
     public ChallengeDetailResponse getChallengeDetail(Long challengeId) {
 
         Quest quest = questRepository.findById(challengeId)
+                .filter(q -> q.getDeletedAt() == null)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "챌린지를 찾을 수 없습니다."
@@ -467,6 +492,7 @@ public class ChallengeService {
             VerifyLocationRequest request
     ) {
         Quest quest = questRepository.findById(challengeId)
+                .filter(q -> q.getDeletedAt() == null)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "챌린지를 찾을 수 없습니다."

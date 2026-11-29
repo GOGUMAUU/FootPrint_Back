@@ -71,4 +71,8 @@ public class Quest {
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
+
+    // 삭제(숨김) 시각 - null이면 정상 챌린지
+    @Column(name = "deleted_at")
+    private LocalDateTime deletedAt;
 }
