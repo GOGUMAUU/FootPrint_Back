@@ -52,6 +52,7 @@ public class ChallengeSubmissionService {
         }
 
         Quest quest = questRepository.findById(challengeId)
+                .filter(q -> q.getDeletedAt() == null)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "챌린지를 찾을 수 없습니다."
                 ));
