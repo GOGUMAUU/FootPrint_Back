@@ -39,18 +39,19 @@ public class MapController {
             @RequestParam Double eastLng,
             @RequestParam(required = false) String period,
             @RequestParam(required = false) String ageGroup,
-            @RequestParam(required = false) String sort // "popular" | "latest"
+            @RequestParam(required = false) String sort, // (구버전 호환) "popular" | "latest"
+            @RequestParam(required = false) String pick  // 묶음 대표 기준: recommended(기본) | popular | latest
     ) {
         Long currentUserId = current.id();
         policies.requireLocation(currentUserId);
 
         List<NearbyGuestbookResponseDto.GuestbookItem> result = mapService.getGuestbooksInBound(
-                currentUserId, scope, targetUserId, zoom, southLat, westLng, northLat, eastLng, period, ageGroup, sort
+                currentUserId, scope, targetUserId, zoom, southLat, westLng, northLat, eastLng, period, ageGroup, sort, pick
         );
         return ResponseEntity.ok(result);
     }
 
-    /** sort = "distance"(기본) | "popular" */
+    /** pick = recommended(기본) | popular | latest, period = null | 7d | 30d */
     @GetMapping("/guestbooks/nearby")
     public ResponseEntity<ApiResponse<NearbyGuestbookResponseDto>> getNearbyGuestbooks(
             @ModelAttribute NearbyGuestbookRequestDto requestDto) {
@@ -63,6 +64,30 @@ public class MapController {
         return ResponseEntity.ok(
                 ApiResponse.success("주변 방명록 조회가 완료되었습니다.", responseData)
         );
+    }
+
+    /**
+     * 게시판: 클러스터에 묶인 방명록 목록.
+     * ids = 지도 응답의 clusterIds (콤마 구분), latitude/longitude = 내 위치(선택), sort = latest | popular | distance
+     */
+    @GetMapping("/guestbooks/cluster")
+    public ResponseEntity<List<NearbyGuestbookResponseDto.GuestbookItem>> getClusterGuestbooks(
+            @RequestParam List<Long> ids,
+            @RequestParam(required = false) Double latitude,
+            @RequestParam(required = false) Double longitude,
+            @RequestParam(required = false) String sort
+    ) {
+        Long currentUserId = current.id();
+        policies.requireLocation(currentUserId);
+        return ResponseEntity.ok(mapService.getClusterGuestbooks(currentUserId, ids, latitude, longitude, sort));
+    }
+
+    /** 👣 게시판 상단: 묶인 글들에 다녀간 사람 수. ids = clusterIds */
+    @GetMapping("/guestbooks/cluster/footprints")
+    public ResponseEntity<NearbyGuestbookResponseDto.Footprints> getClusterFootprints(@RequestParam List<Long> ids) {
+        Long currentUserId = current.id();
+        policies.requireLocation(currentUserId);
+        return ResponseEntity.ok(mapService.getClusterFootprints(currentUserId, ids));
     }
 
     @GetMapping("/search")

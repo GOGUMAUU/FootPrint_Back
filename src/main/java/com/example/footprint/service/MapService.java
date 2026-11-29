@@ -50,9 +50,11 @@ public class MapService {
     private static final double BUBBLE_H_PX = 70;            // 말풍선 세로(dp, 꼬리 포함)
     private static final int MAX_ITEMS = 50;                 // 한 번에 내려줄 최대 말풍선 수
     private static final int TITLE_MAX = 30;
+    private static final int CLUSTER_LIST_MAX = 200;         // 게시판 목록 한 번에 조회할 최대 글 수
 
     private final GuestbookRepository guestbookRepository;
     private final FollowRepository followRepository;
+    private final com.example.footprint.repository.GuestbookViewRepository guestbookViewRepository;
     private final UserService profiles;                 // 차단·비공개 계정·공개범위 판단 (main)
     private final RestTemplate restTemplate = new RestTemplate();
 
@@ -60,14 +62,14 @@ public class MapService {
     private String kakaoApiKey;
 
     /** 클러스터링·정렬용 내부 후보 */
-    private record Candidate(Guestbook g, Double distance, int likes) {}
+    private record Candidate(Guestbook g, Double distance, int likes, boolean friend) {}
 
     // ───────────────────────── 영역(팔로잉/내 지도/특정 유저) ─────────────────────────
 
     public List<GuestbookItem> getGuestbooksInBound(
             Long currentUserId, String scope, Long targetUserId, Double zoom,
             Double southLat, Double westLng, Double northLat, Double eastLng,
-            String period, String ageGroup, String sort
+            String period, String ageGroup, String sort, String pick
     ) {
         if (zoom == null || southLat == null || northLat == null || westLng == null || eastLng == null
                 || !Double.isFinite(zoom) || !Double.isFinite(southLat) || !Double.isFinite(northLat)
@@ -107,32 +109,17 @@ public class MapService {
         guestbooks = guestbooks.stream()
                 .filter(g -> profiles.canReadGuestbook(currentUserId, g))
                 .collect(Collectors.toList());
-        // 2. 기간(period) 필터 추가 ("7d", "30d")
-    if (period != null && !period.isBlank()) {
-        LocalDateTime cutoff = null;
-    if ("7d".equals(period)) {
-        cutoff = LocalDateTime.now().minusDays(7);
-    } else if ("30d".equals(period)) {
-        cutoff = LocalDateTime.now().minusDays(30);
-    }
-    if (cutoff != null) {
-        final LocalDateTime finalCutoff = cutoff;
-        guestbooks = guestbooks.stream()
-                .filter(g -> g.getCreatedAt() != null && !g.getCreatedAt().isBefore(finalCutoff))
-                .collect(Collectors.toList());
-    }
-}
+        guestbooks = filterByPeriod(guestbooks, period);
 
         Map<Long, Integer> likes = loadLikeCounts(guestbooks);
+        java.util.Set<Long> friends = friendIds(currentUserId);
         List<Candidate> candidates = new ArrayList<>();
         for (Guestbook g : guestbooks) {
-            candidates.add(new Candidate(g, null, likes.getOrDefault(g.getGuestbookId(), 0)));
+            candidates.add(new Candidate(g, null, likes.getOrDefault(g.getGuestbookId(), 0), isFriend(friends, g)));
         }
 
-        // 영역 조회엔 '내 위치'가 없으므로 popular | latest
-        String normalizedSort = "popular".equals(sort) ? "popular" : "latest";
         int zoomLevel = (int) Math.floor(zoom);
-        return clusterAndPick(candidates, zoomLevel, normalizedSort);
+        return clusterAndPick(candidates, zoomLevel, normalizePick(pick, sort));
     }
 
     // ───────────────────────── 주변(내 위치 1km) ─────────────────────────
@@ -146,7 +133,7 @@ public class MapService {
         double myLat = request.getLatitude();
         double myLng = request.getLongitude();
         int zoomLevel = request.getZoomLevel() != null ? request.getZoomLevel() : 16;
-        String sort = "popular".equals(request.getSort()) ? "popular" : "distance";
+        String pick = normalizePick(request.getPick(), request.getSort());
 
         // 1) 반경을 감싸는 사각형으로 DB에서 후보만 가져오고
         double dLat = NEARBY_RADIUS_KM / 111.32;
@@ -164,18 +151,20 @@ public class MapService {
         raw = raw.stream()
                 .filter(g -> profiles.canReadGuestbook(currentUserId, g))
                 .collect(Collectors.toList());
+        raw = filterByPeriod(raw, request.getPeriod());
         Map<Long, Integer> likes = loadLikeCounts(raw);
+        java.util.Set<Long> friends = friendIds(currentUserId);
         List<Candidate> candidates = new ArrayList<>();
         for (Guestbook g : raw) {
             double d = calculateDistanceMeter(myLat, myLng,
                     g.getLatitude().doubleValue(), g.getLongitude().doubleValue());
             if (d <= NEARBY_RADIUS_KM * 1000) {
-                candidates.add(new Candidate(g, d, likes.getOrDefault(g.getGuestbookId(), 0)));
+                candidates.add(new Candidate(g, d, likes.getOrDefault(g.getGuestbookId(), 0), isFriend(friends, g)));
             }
         }
 
-        // 3) 줌에 맞게 클러스터링 + 정렬
-        List<GuestbookItem> items = clusterAndPick(candidates, zoomLevel, sort);
+        // 3) 줌에 맞게 클러스터링 (묶음 대표는 pick 기준 1등)
+        List<GuestbookItem> items = clusterAndPick(candidates, zoomLevel, pick);
 
         return NearbyGuestbookResponseDto.builder()
                 .centerLatitude(myLat)
@@ -195,11 +184,24 @@ public class MapService {
      *   줌인하면 화면상 거리가 벌어져서 대표부터 순서대로 풀려나온다.
      */
     private List<GuestbookItem> clusterAndPick(List<Candidate> candidates, int zoom, String sort) {
+        // 편지는 받는 사람이 꼭 찾을 수 있게 묶지 않고 따로 내려준다 (작성자·받는 사람에게만 보이는 글)
+        List<GuestbookItem> letters = candidates.stream()
+                .filter(c -> c.g().isLetter())
+                .map(c -> toItem(c, null))
+                .collect(Collectors.toList());
+        List<GuestbookItem> rest = clusterNonLetters(
+                candidates.stream().filter(c -> !c.g().isLetter()).collect(Collectors.toList()), zoom, sort);
+        List<GuestbookItem> all = new ArrayList<>(letters);
+        all.addAll(rest);
+        return all;
+    }
+
+    private List<GuestbookItem> clusterNonLetters(List<Candidate> candidates, int zoom, String sort) {
         Comparator<Candidate> cmp = comparatorFor(sort);
         List<Candidate> sorted = candidates.stream().sorted(cmp).collect(Collectors.toList());
 
         if (zoom >= CLUSTER_MAX_ZOOM || sorted.isEmpty()) {
-            return sorted.stream().limit(MAX_ITEMS).map(c -> toItem(c, 1)).collect(Collectors.toList());
+            return sorted.stream().limit(MAX_ITEMS).map(c -> toItem(c, null)).collect(Collectors.toList());
         }
 
         // 줌 레벨 → 1px(dp)당 미터 (웹 메르카토르 기준, 카카오맵 줌 레벨과 거의 같음)
@@ -211,7 +213,7 @@ public class MapService {
         double mPerDegLng = 111_320.0 * Math.cos(Math.toRadians(refLat));
 
         List<Candidate> reps = new ArrayList<>();
-        Map<Candidate, Integer> sizes = new HashMap<>();
+        Map<Candidate, List<Long>> members = new HashMap<>();
         for (Candidate c : sorted) {
             double lat = c.g().getLatitude().doubleValue();
             double lng = c.g().getLongitude().doubleValue();
@@ -222,16 +224,18 @@ public class MapService {
                 if (dx < boxW && dy < boxH) { joined = r; break; }
             }
             if (joined != null) {
-                sizes.merge(joined, 1, Integer::sum);
+                members.get(joined).add(c.g().getGuestbookId());
             } else {
                 reps.add(c);
-                sizes.put(c, 1);
+                List<Long> ids = new ArrayList<>();
+                ids.add(c.g().getGuestbookId());
+                members.put(c, ids);
             }
         }
 
         return reps.stream()
                 .limit(MAX_ITEMS)
-                .map(r -> toItem(r, sizes.get(r)))
+                .map(r -> toItem(r, members.get(r)))
                 .collect(Collectors.toList());
     }
 
@@ -242,21 +246,62 @@ public class MapService {
                 (Candidate c) -> c.g().getCreatedAt(), Comparator.nullsLast(Comparator.reverseOrder()));
         Comparator<Candidate> byLikes = Comparator.comparingInt(Candidate::likes).reversed();
 
+        // 추천: 열람 가능한 글 → 친구 글 → 좋아요 많은 글 → 최신 글
+        Comparator<Candidate> byAccessible = Comparator.comparing(
+                (Candidate c) -> c.distance() == null || c.distance() <= UNLOCK_RADIUS_M ? 0 : 1);
+        Comparator<Candidate> byFriend = Comparator.comparing((Candidate c) -> c.friend() ? 0 : 1);
+
         return switch (sort) {
             case "popular" -> byLikes.thenComparing(byDistance).thenComparing(byLatest);
             case "latest" -> byLatest;
-            default -> byDistance.thenComparing(byLikes); // distance
+            case "distance" -> byDistance.thenComparing(byLikes);
+            default -> byAccessible.thenComparing(byFriend).thenComparing(byLikes).thenComparing(byLatest); // recommended
         };
     }
 
-    private GuestbookItem toItem(Candidate c, int clusterCount) {
+    /** 묶음 대표 기준. pick 우선, 없으면 구버전 sort 값으로 추정. 기본은 recommended */
+    private static String normalizePick(String pick, String legacySort) {
+        String v = pick != null ? pick : legacySort;
+        if ("popular".equals(v)) return "popular";
+        if ("latest".equals(v)) return "latest";
+        return "recommended";
+    }
+
+    /** 작성 기간 필터: null(전체) | "7d" | "30d" */
+    private static List<Guestbook> filterByPeriod(List<Guestbook> books, String period) {
+        LocalDateTime cutoff = "7d".equals(period) ? LocalDateTime.now().minusDays(7)
+                : "30d".equals(period) ? LocalDateTime.now().minusDays(30) : null;
+        if (cutoff == null) return books;
+        return books.stream()
+                .filter(g -> g.getCreatedAt() != null && !g.getCreatedAt().isBefore(cutoff))
+                .collect(Collectors.toList());
+    }
+
+    /** 내가 팔로우 중(승인됨)인 사람 + 나 */
+    private java.util.Set<Long> friendIds(Long currentUserId) {
+        java.util.Set<Long> ids = new java.util.HashSet<>(followRepository.findAcceptedFollowingIds(currentUserId));
+        ids.add(currentUserId);
+        return ids;
+    }
+
+    private static boolean isFriend(java.util.Set<Long> friends, Guestbook g) {
+        return g.getUser() != null && friends.contains(g.getUser().getUserId());
+    }
+
+    /** memberIds: 묶인 글 id 목록(대표 포함). null 이면 낱개 */
+    private GuestbookItem toItem(Candidate c, List<Long> memberIds) {
+        int clusterCount = memberIds == null ? 1 : memberIds.size();
         Guestbook g = c.g();
         Double distance = c.distance() != null ? Math.round(c.distance() * 10.0) / 10.0 : null;
+        boolean letter = g.isLetter();
         return GuestbookItem.builder()
                 .guestbookId(g.getGuestbookId())
                 .userId(g.getUser() != null ? g.getUser().getUserId() : null)
-                .title(truncate(g.getContent(), TITLE_MAX))
-                .content(g.getContent())
+                // 편지 본문은 지도 응답에 싣지 않음 (그 자리에서 상세로만 열람)
+                .title(letter ? null : truncate(g.getContent(), TITLE_MAX))
+                .content(letter ? null : g.getContent())
+                .letter(letter)
+                .nickname(letter && g.getUser() != null ? g.getUser().getNickname() : null)
                 .thumbnailUrl(null)
                 .latitude(g.getLatitude().doubleValue())
                 .longitude(g.getLongitude().doubleValue())
@@ -266,7 +311,54 @@ public class MapService {
                 .likeCount(c.likes())
                 .isClustered(clusterCount > 1)
                 .clusterCount(clusterCount)
+                .clusterIds(clusterCount > 1 ? memberIds : null)
                 .build();
+    }
+
+    // ───────────────────────── 게시판(클러스터 목록) ─────────────────────────
+
+    /**
+     * 클러스터에 묶인 글들을 목록으로 돌려준다. ids 는 지도 응답의 clusterIds 를 그대로 받는다.
+     * 클라이언트가 보낸 id 라도 열람 권한을 다시 확인한다(권한 없는 글은 조용히 빠짐).
+     * 내 위치(lat/lng)가 오면 거리·열람 가능 여부를 계산하고, 없으면 거리 없이 열람 가능으로 본다(영역 조회와 같은 규칙).
+     * sort = "latest"(기본) | "popular" | "distance"(위치가 있을 때만)
+     */
+    public List<GuestbookItem> getClusterGuestbooks(Long currentUserId, List<Long> ids,
+                                                    Double myLat, Double myLng, String sort) {
+        if (ids == null || ids.isEmpty()) return Collections.emptyList();
+        if (ids.size() > CLUSTER_LIST_MAX) {
+            throw ApiException.bad("TOO_MANY_IDS", "한 번에 조회할 수 있는 방명록은 " + CLUSTER_LIST_MAX + "개까지입니다.");
+        }
+        boolean hasLocation = myLat != null && myLng != null && Double.isFinite(myLat) && Double.isFinite(myLng)
+                && Math.abs(myLat) <= 90 && Math.abs(myLng) <= 180;
+
+        List<Guestbook> books = guestbookRepository.findAllById(ids.stream().distinct().collect(Collectors.toList()))
+                .stream()
+                .filter(g -> profiles.canReadGuestbook(currentUserId, g))
+                .filter(g -> !g.isLetter()) // 편지는 게시판 목록에 싣지 않음 (본문 노출 방지)
+                .collect(Collectors.toList());
+
+        Map<Long, Integer> likes = loadLikeCounts(books);
+        List<Candidate> candidates = new ArrayList<>();
+        for (Guestbook g : books) {
+            Double d = hasLocation ? calculateDistanceMeter(myLat, myLng,
+                    g.getLatitude().doubleValue(), g.getLongitude().doubleValue()) : null;
+            candidates.add(new Candidate(g, d, likes.getOrDefault(g.getGuestbookId(), 0), false));
+        }
+
+        String normalized = "popular".equals(sort) ? "popular"
+                : ("distance".equals(sort) && hasLocation) ? "distance" : "latest";
+        return candidates.stream()
+                .sorted(comparatorFor(normalized))
+                .map(c -> {
+                    GuestbookItem item = toItem(c, null);
+                    Guestbook g = c.g();
+                    return item.toBuilder()
+                            .nickname(g.getUser() != null ? g.getUser().getNickname() : null)
+                            .createdAt(g.getCreatedAt() != null ? g.getCreatedAt().toString() : null)
+                            .build();
+                })
+                .collect(Collectors.toList());
     }
 
     private Map<Long, Integer> loadLikeCounts(List<Guestbook> guestbooks) {
@@ -282,6 +374,23 @@ public class MapService {
     private static String truncate(String s, int max) {
         if (s == null) return null;
         return s.length() <= max ? s : s.substring(0, max) + "…";
+    }
+
+    /** 👣 게시판: 묶인 글들에 다녀간 사람 수 (서로 다른 사람, 작성자 제외, 편지·볼 수 없는 글 제외) */
+    public NearbyGuestbookResponseDto.Footprints getClusterFootprints(Long currentUserId, List<Long> ids) {
+        if (ids == null || ids.isEmpty()) return new NearbyGuestbookResponseDto.Footprints(0, 0);
+        if (ids.size() > CLUSTER_LIST_MAX) {
+            throw ApiException.bad("TOO_MANY_IDS", "한 번에 조회할 수 있는 방명록은 " + CLUSTER_LIST_MAX + "개까지입니다.");
+        }
+        List<Long> readable = guestbookRepository.findAllById(ids.stream().distinct().collect(Collectors.toList()))
+                .stream()
+                .filter(g -> !g.isLetter() && profiles.canReadGuestbook(currentUserId, g))
+                .map(Guestbook::getGuestbookId)
+                .collect(Collectors.toList());
+        if (readable.isEmpty()) return new NearbyGuestbookResponseDto.Footprints(0, 0);
+        return new NearbyGuestbookResponseDto.Footprints(
+                guestbookViewRepository.countFootprintsIn(readable, null),
+                guestbookViewRepository.countFootprintsIn(readable, GuestbookService.startOfTodayKst()));
     }
 
     // ───────────────────────── 장소 검색 ─────────────────────────
