@@ -58,6 +58,10 @@ public class User {
     @Column(name = "profile_image_url", length = 255)
     private String profileImageUrl;
 
+    /** 프로필 배경(커버) 사진 경로 (/files/profiles/xxx.webp) */
+    @Column(name = "cover_image_url", length = 255)
+    private String coverImageUrl;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
