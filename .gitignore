@@ -39,3 +39,8 @@ uploads/
 
 application-secret.yml
 application-*.yml
+
+# 개인 로컬 설정 (커밋 제외)
+local.properties
+bootrun-log.txt
+gradle/gradle-daemon-jvm.properties
