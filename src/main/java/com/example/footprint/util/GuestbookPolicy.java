@@ -4,8 +4,8 @@ package com.example.footprint.util;
 public final class GuestbookPolicy {
     private GuestbookPolicy() {}
 
-    public static final double CREATE_ALLOWED_RADIUS_METERS = 150.0;
-    public static final double UNLOCK_RADIUS_METERS = 100.0;
+    public static final double CREATE_ALLOWED_RADIUS_METERS = 100.0;
+    public static final double UNLOCK_RADIUS_METERS = 150.0;
     public static final int CONTENT_MAX = 120;
     public static final int MAX_PHOTOS = 3;
 
