@@ -44,7 +44,7 @@ public class MapService {
 
     // ── 정책 값 (앱 AppConfig와 맞출 것) ──
     private static final double NEARBY_RADIUS_KM = 1.0;      // 주변 모드 조회 반경
-    private static final double UNLOCK_RADIUS_M = 100.0;     // 열람 가능 거리
+    private static final double UNLOCK_RADIUS_M = 150.0;     // 열람 가능 거리
     private static final int CLUSTER_MAX_ZOOM = 20;          // 이 줌부터는 안 묶음 (사실상 최대 확대)
     private static final double BUBBLE_W_PX = 160;           // 말풍선 가로(dp) — 앱 GuestbookMarkerRenderer 크기 기준
     private static final double BUBBLE_H_PX = 70;            // 말풍선 세로(dp, 꼬리 포함)

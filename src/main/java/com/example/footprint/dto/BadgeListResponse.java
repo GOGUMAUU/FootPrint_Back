@@ -11,7 +11,16 @@ public record BadgeListResponse(
             Long questId,
             String badgeName,
             String badgeImageUrl,
-            LocalDateTime earnedAt
+            LocalDateTime earnedAt,
+            // 같은 챌린지를 달성한 내 팔로잉 친구
+            List<BadgeFriend> friends
+    ) {
+    }
+
+    public record BadgeFriend(
+            Long userId,
+            String nickname,
+            String profileImageUrl
     ) {
     }
 }

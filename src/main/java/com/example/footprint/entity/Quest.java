@@ -58,12 +58,12 @@ public class Quest {
     @Column(name = "badge_image_url", length = 255)
     private String badgeImageUrl;
 
-    // 도전과제 생성자 (null이면 기본 도전과제)
+    // 챌린지 생성자 (null이면 기본 챌린지)
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "creator_id")
     private User creator;
 
-    // 도전과제 유형 (기본값: 일반 도전)
+    // 챌린지 유형 (기본값: 일반 도전)
     @Builder.Default
     @Enumerated(EnumType.STRING)
     @Column(name = "quest_type", nullable = false, length = 20)
@@ -71,4 +71,8 @@ public class Quest {
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
+
+    // 삭제(숨김) 시각 - null이면 정상 챌린지
+    @Column(name = "deleted_at")
+    private LocalDateTime deletedAt;
 }

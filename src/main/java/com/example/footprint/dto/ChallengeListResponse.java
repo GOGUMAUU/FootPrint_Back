@@ -19,6 +19,9 @@ public record ChallengeListResponse(
             BigDecimal longitude,
             long completedCount,
             Long creatorId,
-            QuestType questType
+            QuestType questType,
+            // 전체 차수 / 내가 인증한 차수
+            int totalSteps,
+            int completedSteps
     ) {}
 }
