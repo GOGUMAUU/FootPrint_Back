@@ -26,9 +26,12 @@ public class ProfileImageService {
         this.users = users;
         this.root = Paths.get(uploadDir).toAbsolutePath().normalize().resolve("profiles");
     }
-    private String store(MultipartFile file) {
+    private String store(MultipartFile file) { return store(file, 512); }
+
+    /** maxSide: 긴 변 최대 픽셀 (프로필 512, 배경 1280) */
+    private String store(MultipartFile file, int maxSide) {
         if(file==null || file.isEmpty()) throw ApiException.bad("EMPTY_IMAGE","사진 파일이 비어 있습니다.");
-        if(file.getSize()>5L*1024*1024) throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE,"FILE_TOO_LARGE","프로필 사진은 5MiB 이하만 가능합니다.");
+        if(file.getSize()>10L*1024*1024) throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE,"FILE_TOO_LARGE","사진은 10MiB 이하만 가능합니다.");
         if(!Set.of("image/jpeg","image/png","image/webp").contains(Objects.toString(file.getContentType(),"")))
             throw ApiException.bad("INVALID_IMAGE","JPEG, PNG, WebP만 가능합니다.");
         Path destination=null;
@@ -47,7 +50,7 @@ public class ProfileImageService {
                 decoded=reader.read(0);
             } finally { reader.dispose(); }
             decodedImage=true;
-            double scale=Math.min(1d,512d/Math.max(decoded.getWidth(),decoded.getHeight()));
+            double scale=Math.min(1d,(double)maxSide/Math.max(decoded.getWidth(),decoded.getHeight()));
             BufferedImage resized=new BufferedImage(Math.max(1,(int)Math.round(decoded.getWidth()*scale)),Math.max(1,(int)Math.round(decoded.getHeight()*scale)),BufferedImage.TYPE_INT_ARGB);
             Graphics2D graphics=resized.createGraphics();
             try { graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BICUBIC); graphics.drawImage(decoded,0,0,resized.getWidth(),resized.getHeight(),null); }
@@ -92,6 +95,29 @@ public class ProfileImageService {
         deleteAfterCommit(old);
         return new UserDtos.Image(null);
     }
+    // ---------- 프로필 배경(커버) 사진: 프로필 사진과 같은 방식(webp 재인코딩, EXIF 제거, 커밋 후 정리) ----------
+    @Transactional
+    public UserDtos.CoverImage replaceCover(Long userId, MultipartFile file) {
+        var user=users.lockActive(userId).orElseThrow(ApiException::missing);
+        String old=user.getCoverImageUrl();
+        String fresh=store(file, 1280);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCompletion(int status) {
+                if(status==STATUS_COMMITTED) deleteStored(old); else deleteStored(fresh);
+            }
+        });
+        user.setCoverImageUrl(fresh);
+        users.flush();
+        return new UserDtos.CoverImage(fresh);
+    }
+    @Transactional
+    public UserDtos.CoverImage deleteCover(Long userId) {
+        var user=users.lockActive(userId).orElseThrow(ApiException::missing);
+        String old=user.getCoverImageUrl(); user.setCoverImageUrl(null);
+        deleteAfterCommit(old);
+        return new UserDtos.CoverImage(null);
+    }
+
     public void deleteAfterCommit(String old) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override public void afterCommit() { deleteStored(old); }

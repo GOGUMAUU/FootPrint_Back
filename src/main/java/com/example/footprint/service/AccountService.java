@@ -55,9 +55,10 @@ public class AccountService {
         blocks.deleteAll(blocks.findByBlockerIdOrBlockedId(id,id));
         sessions.revokeAll(id);
         images.deleteAfterCommit(user.getProfileImageUrl());
+        images.deleteAfterCommit(user.getCoverImageUrl());
         user.setDeletedAt(LocalDateTime.ofInstant(clock.instant(),ZoneOffset.UTC));
         user.setEmail("deleted-"+UUID.randomUUID()+"@deleted.invalid");
-        user.setNickname("탈퇴 사용자"); user.setPasswordHash(null); user.setFriendCode(null); user.setProfileImageUrl(null);
+        user.setNickname("탈퇴 사용자"); user.setPasswordHash(null); user.setFriendCode(null); user.setProfileImageUrl(null); user.setCoverImageUrl(null);
         user.setPrivateAccount(true); user.setFollowerCount(0); user.setFollowingCount(0);
     }
     private void checkPassword(User user,String password) {
