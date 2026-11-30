@@ -96,7 +96,7 @@ public class UserService {
         return new Profile(user.getUserId(), viewer.equals(target) ? user.getEmail() : null,
                 user.getNickname(), user.getFriendCode(), user.getProfileImageUrl(),
                 user.isPrivateAccount(), nz(user.getFollowerCount()), nz(user.getFollowingCount()),
-                nz(user.getGuestbookCount()), relationship);
+                nz(user.getGuestbookCount()), relationship, user.getCoverImageUrl());
     }
 
     private String status(Long from, Long to) {
