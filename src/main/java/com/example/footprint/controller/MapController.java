@@ -40,13 +40,14 @@ public class MapController {
             @RequestParam(required = false) String period,
             @RequestParam(required = false) String ageGroup,
             @RequestParam(required = false) String sort, // (구버전 호환) "popular" | "latest"
-            @RequestParam(required = false) String pick  // 묶음 대표 기준: recommended(기본) | popular | latest
+            @RequestParam(required = false) String pick,  // 묶음 대표 기준: recommended(기본) | popular | latest
+            @RequestParam(required = false) Boolean letters // 편지 필터
     ) {
         Long currentUserId = current.id();
         policies.requireLocation(currentUserId);
 
         List<NearbyGuestbookResponseDto.GuestbookItem> result = mapService.getGuestbooksInBound(
-                currentUserId, scope, targetUserId, zoom, southLat, westLng, northLat, eastLng, period, ageGroup, sort, pick
+                currentUserId, scope, targetUserId, zoom, southLat, westLng, northLat, eastLng, period, ageGroup, sort, pick, Boolean.TRUE.equals(letters)
         );
         return ResponseEntity.ok(result);
     }
