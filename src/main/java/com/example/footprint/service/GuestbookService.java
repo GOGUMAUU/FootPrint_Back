@@ -94,7 +94,8 @@ public class GuestbookService {
                 .build());
 
         savePhotos(saved, user, photoPaths);
-        user.setGuestbookCount(nz(user.getGuestbookCount()) + 1);
+        // 편지는 받는 사람만 보는 글이라 프로필의 방명록 수에 넣지 않음
+        if (visibility != Visibility.LETTER) user.setGuestbookCount(nz(user.getGuestbookCount()) + 1);
         return toResponse(saved, userId);
     }
 
@@ -105,7 +106,11 @@ public class GuestbookService {
         contentAccess.requireReadableGuestbook(userId, g);
         boolean mine = g.getUser().getUserId().equals(userId);
 
-        if (!mine) {
+        // 받는 사람이 그 자리에서 한 번 연 편지는 편지함에서 어디서든 다시 읽을 수 있음
+        boolean reopenLetter = g.isLetter() && g.getLetterOpenedAt() != null
+                && g.getRecipient() != null && g.getRecipient().getUserId().equals(userId);
+
+        if (!mine && !reopenLetter) {
             policies.requireLocation(userId);
             if (lat == null || lng == null) {
                 throw bad("현재 위치가 필요합니다.");
@@ -182,7 +187,7 @@ public class GuestbookService {
         guestbookRepository.delete(g);
 
         User owner = g.getUser();
-        owner.setGuestbookCount(Math.max(0, nz(owner.getGuestbookCount()) - 1));
+        if (!g.isLetter()) owner.setGuestbookCount(Math.max(0, nz(owner.getGuestbookCount()) - 1));
 
         for (GuestbookPhoto p : photos) storage.delete(p.getFilePath());
     }
@@ -193,6 +198,10 @@ public class GuestbookService {
         User user = requireUser(userId);
         Guestbook g = requireGuestbook(guestbookId);
         contentAccess.requireReadableGuestbook(userId, g);
+        // 편지의 하트는 "마음 보내기": 받은 사람이 연 뒤에만 보낼 수 있음
+        if (g.isLetter() && (g.getRecipient() == null || !g.getRecipient().getUserId().equals(userId) || g.getLetterOpenedAt() == null)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "받은 편지에만 마음을 보낼 수 있어요.");
+        }
         if (!likeRepository.existsByGuestbook_GuestbookIdAndUser_UserId(guestbookId, userId)) {
             likeRepository.save(GuestbookLike.builder().guestbook(g).user(user).build());
         }

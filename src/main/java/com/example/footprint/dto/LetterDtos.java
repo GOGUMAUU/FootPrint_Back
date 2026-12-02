@@ -13,7 +13,8 @@ public final class LetterDtos {
             String locationName, double latitude, double longitude,
             LocalDateTime createdAt,
             boolean opened, LocalDateTime openedAt,
-            Double distanceMeter   // 내 위치를 보냈을 때만
+            Double distanceMeter,  // 내 위치를 보냈을 때만
+            boolean hearted        // 받은 사람이 "마음 보내기"를 눌렀는지
     ) {}
 
     public record UnreadCount(long count) {}
