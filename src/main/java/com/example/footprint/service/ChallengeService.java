@@ -53,7 +53,8 @@ public class ChallengeService {
             "animal", "walking", "heritage", "amusement",
             "library", "performance", "museum", "night",
             "snow", "fitness", "cafe", "dessert",
-            "food", "shopping", "gift", "trophy"
+            "food", "shopping", "gift", "trophy",
+            "mascot1", "mascot2", "mascot3", "mascot4"
     );
 
     private static final Set<String> VALID_REGIONS = Set.of(
