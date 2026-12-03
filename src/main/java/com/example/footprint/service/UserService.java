@@ -32,7 +32,8 @@ public class UserService {
     private final GuestbookRepository guestbooks;
 
     public List<Guestbook> getMyGuestbooks(Long userId) {
-        return guestbooks.findByUser_UserId(userId);
+        // 편지는 방명록 목록·개수에서 제외 (편지함에서만 봄)
+        return guestbooks.findByUser_UserId(userId).stream().filter(g -> !g.isLetter()).toList();
     }
 
     public User active(Long id) {
