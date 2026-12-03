@@ -26,17 +26,20 @@ public class BadgeService {
     private final CurrentUserProvider currentUserProvider;
     private final FollowRepository followRepository;
     private final BlockRepository blockRepository;
+    private final UserService userService;
 
     public BadgeService(
             UserQuestRepository userQuestRepository,
             CurrentUserProvider currentUserProvider,
             FollowRepository followRepository,
-            BlockRepository blockRepository
+            BlockRepository blockRepository,
+            UserService userService
     ) {
         this.userQuestRepository = userQuestRepository;
         this.currentUserProvider = currentUserProvider;
         this.followRepository = followRepository;
         this.blockRepository = blockRepository;
+        this.userService = userService;
     }
 
     // 현재 사용자가 획득한 배지 목록 조회
@@ -57,6 +60,43 @@ public class BadgeService {
                 findFriendsByQuest(userId, completedQuests);
 
         // 완료한 챌린지를 배지 정보로 변환
+        List<BadgeListResponse.BadgeItem> badges = completedQuests.stream()
+                .map(userQuest -> new BadgeListResponse.BadgeItem(
+                        userQuest.getQuest().getQuestId(),
+                        userQuest.getQuest().getTitle(),
+                        userQuest.getQuest().getBadgeImageUrl(),
+                        userQuest.getCompletedAt(),
+                        friendsByQuest.getOrDefault(
+                                userQuest.getQuest().getQuestId(),
+                                Collections.emptyList()
+                        )
+                ))
+                .toList();
+
+        return new BadgeListResponse(
+                badges.size(),
+                badges
+        );
+    }
+
+    // 특정 사용자(친구)가 획득한 배지 목록 조회 (프로필 화면용)
+    @Transactional(readOnly = true)
+    public BadgeListResponse getUserBadges(Long targetUserId) {
+
+        Long viewerId = currentUserProvider.id();
+
+        // 비공개 계정·차단 관계와 동일한 규칙으로 접근 권한 확인
+        userService.requireContentAccess(viewerId, targetUserId);
+
+        List<UserQuest> completedQuests = userQuestRepository
+                .findByUser_UserIdAndIsCompletedTrueOrderByCompletedAtDesc(
+                        targetUserId
+                );
+
+        // 나(조회자) 기준으로, 같은 배지를 달성한 내 친구 표시
+        Map<Long, List<BadgeListResponse.BadgeFriend>> friendsByQuest =
+                findFriendsByQuest(viewerId, completedQuests);
+
         List<BadgeListResponse.BadgeItem> badges = completedQuests.stream()
                 .map(userQuest -> new BadgeListResponse.BadgeItem(
                         userQuest.getQuest().getQuestId(),
