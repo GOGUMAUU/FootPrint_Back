@@ -70,6 +70,17 @@ public class UserController {
         return images.delete(current.id());
     }
 
+    /** 프로필 배경(커버) 사진 */
+    @PostMapping(value = "/me/cover-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public com.example.footprint.dto.UserDtos.CoverImage uploadCover(@RequestParam("file") MultipartFile file) {
+        return images.replaceCover(current.id(), file);
+    }
+
+    @DeleteMapping("/me/cover-image")
+    public com.example.footprint.dto.UserDtos.CoverImage deleteCover() {
+        return images.deleteCover(current.id());
+    }
+
     @GetMapping("/me/guestbooks")
     public List<GuestbookBoundResponseDto> guestbooks() {
         return users.getMyGuestbooks(current.id()).stream()

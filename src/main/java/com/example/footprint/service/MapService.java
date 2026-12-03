@@ -44,9 +44,10 @@ public class MapService {
 
     // ── 정책 값 (앱 AppConfig와 맞출 것) ──
     private static final double NEARBY_RADIUS_KM = 1.0;      // 주변 모드 조회 반경
-    private static final double UNLOCK_RADIUS_M = 100.0;     // 열람 가능 거리
+    private static final double UNLOCK_RADIUS_M = 150.0;     // 열람 가능 거리
     private static final int CLUSTER_MAX_ZOOM = 20;          // 이 줌부터는 안 묶음 (사실상 최대 확대)
     private static final double BUBBLE_W_PX = 160;           // 말풍선 가로(dp) — 앱 GuestbookMarkerRenderer 크기 기준
+    private static final double LETTER_PX = 44;   // 편지 동그라미 지름(dp)
     private static final double BUBBLE_H_PX = 70;            // 말풍선 세로(dp, 꼬리 포함)
     private static final int MAX_ITEMS = 50;                 // 한 번에 내려줄 최대 말풍선 수
     private static final int TITLE_MAX = 30;
@@ -69,7 +70,7 @@ public class MapService {
     public List<GuestbookItem> getGuestbooksInBound(
             Long currentUserId, String scope, Long targetUserId, Double zoom,
             Double southLat, Double westLng, Double northLat, Double eastLng,
-            String period, String ageGroup, String sort, String pick
+            String period, String ageGroup, String sort, String pick, boolean lettersOnly
     ) {
         if (zoom == null || southLat == null || northLat == null || westLng == null || eastLng == null
                 || !Double.isFinite(zoom) || !Double.isFinite(southLat) || !Double.isFinite(northLat)
@@ -119,7 +120,7 @@ public class MapService {
         }
 
         int zoomLevel = (int) Math.floor(zoom);
-        return clusterAndPick(candidates, zoomLevel, normalizePick(pick, sort));
+        return clusterAndPick(candidates, zoomLevel, normalizePick(pick, sort), currentUserId, lettersOnly);
     }
 
     // ───────────────────────── 주변(내 위치 1km) ─────────────────────────
@@ -164,7 +165,7 @@ public class MapService {
         }
 
         // 3) 줌에 맞게 클러스터링 (묶음 대표는 pick 기준 1등)
-        List<GuestbookItem> items = clusterAndPick(candidates, zoomLevel, pick);
+        List<GuestbookItem> items = clusterAndPick(candidates, zoomLevel, pick, currentUserId, Boolean.TRUE.equals(request.getLetters()));
 
         return NearbyGuestbookResponseDto.builder()
                 .centerLatitude(myLat)
@@ -183,17 +184,72 @@ public class MapService {
      * → 겹치는 말풍선이 없어지고, 대표는 항상 그 무리에서 sort 1등.
      *   줌인하면 화면상 거리가 벌어져서 대표부터 순서대로 풀려나온다.
      */
-    private List<GuestbookItem> clusterAndPick(List<Candidate> candidates, int zoom, String sort) {
-        // 편지는 받는 사람이 꼭 찾을 수 있게 묶지 않고 따로 내려준다 (작성자·받는 사람에게만 보이는 글)
-        List<GuestbookItem> letters = candidates.stream()
-                .filter(c -> c.g().isLetter())
-                .map(c -> toItem(c, null))
+    /**
+     * 편지 지도 규칙: 지도에는 "아직 할 일이 남은 편지"만.
+     *  - 내가 받은 안 읽은 편지 → 항상 표시 (그 자리에 가야 열림)
+     *  - 내가 보낸 안 읽힌 편지 → 편지 필터(lettersOnly)일 때만 흐리게 표시
+     *  - 한 번 열린 편지 → 지도에서 빠지고 편지함에서만 봄
+     * lettersOnly 면 일반 방명록은 내려주지 않는다.
+     */
+    private List<GuestbookItem> clusterAndPick(List<Candidate> candidates, int zoom, String sort,
+                                               Long viewerId, boolean lettersOnly) {
+        List<Candidate> letters = candidates.stream()
+                .filter(c -> c.g().isLetter() && c.g().getLetterOpenedAt() == null)
+                .filter(c -> isRecipient(c.g(), viewerId) || (lettersOnly && isAuthor(c.g(), viewerId)))
                 .collect(Collectors.toList());
-        List<GuestbookItem> rest = clusterNonLetters(
-                candidates.stream().filter(c -> !c.g().isLetter()).collect(Collectors.toList()), zoom, sort);
-        List<GuestbookItem> all = new ArrayList<>(letters);
-        all.addAll(rest);
+        List<GuestbookItem> all = new ArrayList<>(groupLetters(letters, zoom, viewerId));
+        if (!lettersOnly) {
+            all.addAll(clusterNonLetters(
+                    candidates.stream().filter(c -> !c.g().isLetter()).collect(Collectors.toList()), zoom, sort));
+        }
         return all;
+    }
+
+    private static boolean isRecipient(Guestbook g, Long viewerId) {
+        return g.getRecipient() != null && g.getRecipient().getUserId().equals(viewerId);
+    }
+
+    private static boolean isAuthor(Guestbook g, Long viewerId) {
+        return g.getUser() != null && g.getUser().getUserId().equals(viewerId);
+    }
+
+    /**
+     * 같은 자리(화면에서 겹치는) 편지는 💌 하나로 합치고 개수만 알려준다.
+     * 받은 편지가 대표(먼저 온 것부터), 보낸 편지끼리는 따로 묶는다.
+     * 묶어도 isClustered=false → 앱은 누르면 대표 편지를 바로 연다 (열면 지도에서 빠지고 다음 편지가 대표가 됨)
+     */
+    private List<GuestbookItem> groupLetters(List<Candidate> letters, int zoom, Long viewerId) {
+        if (letters.isEmpty()) return List.of();
+        List<Candidate> sorted = letters.stream()
+                .sorted(Comparator.comparing((Candidate c) -> isRecipient(c.g(), viewerId) ? 0 : 1)
+                        .thenComparing(c -> c.g().getCreatedAt(), Comparator.nullsLast(Comparator.naturalOrder())))
+                .collect(Collectors.toList());
+        double refLat = sorted.get(0).g().getLatitude().doubleValue();
+        double metersPerPx = 156543.03392 * Math.cos(Math.toRadians(refLat)) / Math.pow(2, zoom);
+        double size = LETTER_PX * metersPerPx;
+        double mPerDegLat = 111_320.0;
+        double mPerDegLng = 111_320.0 * Math.cos(Math.toRadians(refLat));
+
+        List<Candidate> reps = new ArrayList<>();
+        Map<Candidate, Integer> counts = new HashMap<>();
+        for (Candidate c : sorted) {
+            boolean sent = !isRecipient(c.g(), viewerId);
+            Candidate joined = null;
+            for (Candidate r : reps) {
+                if (sent != !isRecipient(r.g(), viewerId)) continue;
+                double dy = Math.abs(c.g().getLatitude().doubleValue() - r.g().getLatitude().doubleValue()) * mPerDegLat;
+                double dx = Math.abs(c.g().getLongitude().doubleValue() - r.g().getLongitude().doubleValue()) * mPerDegLng;
+                if (dx < size && dy < size) { joined = r; break; }
+            }
+            if (joined != null) counts.merge(joined, 1, Integer::sum);
+            else { reps.add(c); counts.put(c, 1); }
+        }
+        return reps.stream().map(r -> {
+            return toItem(r, null).toBuilder()
+                    .clusterCount(counts.get(r))
+                    .letterSent(!isRecipient(r.g(), viewerId))
+                    .build();
+        }).collect(Collectors.toList());
     }
 
     private List<GuestbookItem> clusterNonLetters(List<Candidate> candidates, int zoom, String sort) {

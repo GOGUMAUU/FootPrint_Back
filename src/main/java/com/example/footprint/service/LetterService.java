@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.example.footprint.dto.LetterDtos.LetterSummary;
 import com.example.footprint.dto.LetterDtos.UnreadCount;
 import com.example.footprint.entity.Guestbook;
+import com.example.footprint.repository.GuestbookLikeRepository;
 import com.example.footprint.repository.GuestbookRepository;
 import com.example.footprint.util.GeoUtils;
 
@@ -20,6 +21,7 @@ public class LetterService {
 
     private final GuestbookRepository guestbooks;
     private final UserService access;
+    private final GuestbookLikeRepository likes;
 
     /** 받은 편지함: 차단 관계·탈퇴한 보낸 사람 글은 빠짐 */
     public List<LetterSummary> inbox(Long userId, Double lat, Double lng) {
@@ -59,6 +61,7 @@ public class LetterService {
                 g.getLocationName(), g.getLatitude().doubleValue(), g.getLongitude().doubleValue(),
                 g.getCreatedAt(),
                 g.getLetterOpenedAt() != null, g.getLetterOpenedAt(),
-                distance);
+                distance,
+                to != null && likes.existsByGuestbook_GuestbookIdAndUser_UserId(g.getGuestbookId(), to.getUserId()));
     }
 }
