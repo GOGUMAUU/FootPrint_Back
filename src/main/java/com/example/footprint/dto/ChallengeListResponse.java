@@ -22,6 +22,9 @@ public record ChallengeListResponse(
             QuestType questType,
             // 전체 차수 / 내가 인증한 차수
             int totalSteps,
-            int completedSteps
+            int completedSteps,
+            // 듀오 챌린지 여부 및 파트너 완료 여부 (목록에서 진행률을 50%로 보정하기 위함)
+            boolean isDuo,
+            boolean duoPartnerCompleted
     ) {}
 }

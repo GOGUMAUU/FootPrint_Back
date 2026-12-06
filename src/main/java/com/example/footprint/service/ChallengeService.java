@@ -27,10 +27,16 @@ import com.example.footprint.entity.QuestStep;
 import com.example.footprint.repository.QuestStepRepository;
 import com.example.footprint.repository.UserRepository;
 import com.example.footprint.repository.UserQuestStepRepository;
+import com.example.footprint.entity.QuestDuoInvite;
+import com.example.footprint.entity.UserQuest;
+import com.example.footprint.repository.QuestDuoInviteRepository;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class ChallengeService {
@@ -44,6 +50,7 @@ public class ChallengeService {
     private final QuestStepRepository questStepRepository;
     private final UserRepository userRepository;
     private final UserQuestStepRepository userQuestStepRepository;
+    private final QuestDuoInviteRepository questDuoInviteRepository;
 
     private static final int CHALLENGE_RADIUS = 200;
 
@@ -71,7 +78,8 @@ public class ChallengeService {
             BlockRepository blockRepository,
             QuestStepRepository questStepRepository,
             UserRepository userRepository,
-            UserQuestStepRepository userQuestStepRepository
+            UserQuestStepRepository userQuestStepRepository,
+            QuestDuoInviteRepository questDuoInviteRepository
     ) {
         this.userQuestStepRepository = userQuestStepRepository;
         this.questRepository = questRepository;
@@ -81,6 +89,7 @@ public class ChallengeService {
         this.blockRepository = blockRepository;
         this.questStepRepository = questStepRepository;
         this.userRepository = userRepository;
+        this.questDuoInviteRepository = questDuoInviteRepository;
     }
 
     @Transactional
@@ -303,7 +312,7 @@ public class ChallengeService {
 
         List<Quest> quests = questRepository.findAll();
 
-        List<ChallengeListResponse.ChallengeItem> items =
+        List<Quest> visibleQuests =
                 quests.stream()
 
                         // 삭제된 챌린지 제외
@@ -367,6 +376,48 @@ public class ChallengeService {
                             return true;
                         })
 
+                        .toList();
+
+        // 목록에 나올 챌린지들 중, 내가 듀오로 진행 중인 것과 그 파트너의 완료 여부를 한 번에 조회
+        // (목록 화면에서도 진행률을 50%로 보정해서 보여주기 위함)
+        Set<Long> visibleQuestIds = visibleQuests.stream()
+                .map(Quest::getQuestId)
+                .collect(Collectors.toSet());
+
+        Map<Long, Long> duoPartnerIdByQuestId = new HashMap<>();
+
+        for (QuestDuoInvite invite
+                : questDuoInviteRepository.findAcceptedByQuestIdsAndUser(
+                        visibleQuestIds, userId)) {
+
+            Long partnerId = invite.getInviter().getUserId().equals(userId)
+                    ? invite.getInvitee().getUserId()
+                    : invite.getInviter().getUserId();
+
+            duoPartnerIdByQuestId.put(invite.getQuest().getQuestId(), partnerId);
+        }
+
+        Set<Long> duoPartnerIds = new HashSet<>(duoPartnerIdByQuestId.values());
+
+        Set<String> duoPartnerCompletedKeys = new HashSet<>();
+
+        if (!duoPartnerIds.isEmpty()) {
+            for (UserQuest partnerQuest
+                    : userQuestRepository
+                    .findByQuest_QuestIdInAndUser_UserIdInAndIsCompletedTrueOrderByCompletedAtAsc(
+                            duoPartnerIdByQuestId.keySet(), duoPartnerIds
+                    )) {
+
+                duoPartnerCompletedKeys.add(
+                        partnerQuest.getQuest().getQuestId()
+                                + ":" + partnerQuest.getUser().getUserId()
+                );
+            }
+        }
+
+        List<ChallengeListResponse.ChallengeItem> items =
+                visibleQuests.stream()
+
                         .map(quest -> {
 
                             Long creatorId =
@@ -423,6 +474,16 @@ public class ChallengeService {
                                                             quest.getQuestId()
                                                     ));
 
+                            Long duoPartnerId =
+                                    duoPartnerIdByQuestId.get(quest.getQuestId());
+
+                            boolean isDuo = duoPartnerId != null;
+
+                            boolean duoPartnerCompleted = isDuo
+                                    && duoPartnerCompletedKeys.contains(
+                                            quest.getQuestId() + ":" + duoPartnerId
+                                    );
+
                             return new ChallengeListResponse.ChallengeItem(
                                     quest.getQuestId(),
                                     quest.getTitle(),
@@ -436,7 +497,9 @@ public class ChallengeService {
                                     creatorId,
                                     quest.getQuestType(),
                                     totalSteps,
-                                    completedSteps
+                                    completedSteps,
+                                    isDuo,
+                                    duoPartnerCompleted
                             );
                         })
 
