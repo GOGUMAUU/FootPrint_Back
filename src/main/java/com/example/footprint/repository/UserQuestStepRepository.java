@@ -17,4 +17,7 @@ public interface UserQuestStepRepository
 
     // 특정 사용자의 특정 챌린지 완료 차수 수
     long countByUserIdAndQuestId(Long userId, Long questId);
+
+    // 배지 삭제 시, 해당 챌린지의 인증 기록을 모두 초기화 (처음부터 다시 인증 가능해짐)
+    void deleteByUserIdAndQuestId(Long userId, Long questId);
 }
