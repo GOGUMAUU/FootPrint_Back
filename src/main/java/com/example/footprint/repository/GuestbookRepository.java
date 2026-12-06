@@ -60,7 +60,9 @@ public interface GuestbookRepository extends JpaRepository<Guestbook, Long> {
     @Query("SELECT g FROM Guestbook g " +
            "WHERE g.user.userId = :targetUserId " +
            "AND g.user.deletedAt IS NULL " +
-           "AND (:isOwner = true OR (g.visibility <> :privateVis AND g.visibility <> :letterVis)) " +
+           // 편지는 작성자 본인 목록에도 넣지 않음 (편지함에서만 봄)
+           "AND (g.visibility IS NULL OR g.visibility <> :letterVis) " +
+           "AND (:isOwner = true OR g.visibility <> :privateVis) " +
            "AND (:cutoff IS NULL OR g.createdAt >= :cutoff) " +
            "ORDER BY g.createdAt DESC")
     Page<Guestbook> findUserGuestbooksOrderByLatest(
@@ -74,7 +76,9 @@ public interface GuestbookRepository extends JpaRepository<Guestbook, Long> {
     @Query("SELECT g FROM Guestbook g " +
            "WHERE g.user.userId = :targetUserId " +
            "AND g.user.deletedAt IS NULL " +
-           "AND (:isOwner = true OR (g.visibility <> :privateVis AND g.visibility <> :letterVis)) " +
+           // 편지는 작성자 본인 목록에도 넣지 않음 (편지함에서만 봄)
+           "AND (g.visibility IS NULL OR g.visibility <> :letterVis) " +
+           "AND (:isOwner = true OR g.visibility <> :privateVis) " +
            "AND (:cutoff IS NULL OR g.createdAt >= :cutoff) " +
            "ORDER BY (SELECT COUNT(l) FROM GuestbookLike l WHERE l.guestbook = g) DESC, g.createdAt DESC")
     Page<Guestbook> findUserGuestbooksOrderByPopular(
